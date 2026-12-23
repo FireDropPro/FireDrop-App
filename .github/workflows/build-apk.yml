@@ -16,8 +16,9 @@ jobs:
           distribution: 'temurin'
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
-      - name: Build Debug APK
+      - name: Accept Licenses & Build APK
         run: |
+          yes | sdkmanager --licenses || true
           gradle wrapper --gradle-version 8.2
           chmod +x gradlew
           ./gradlew assembleDebug
