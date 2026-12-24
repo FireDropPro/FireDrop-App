@@ -1,96 +1,72 @@
 package com.firedrop.pro;
 
-import android.content.SharedPreferences;
-import android.graphics.Color;
-import android.inputmethodservice.InputMethodService;
+import android.accessibilityservice.AccessibilityService;
+import android.accessibilityservice.GestureDescription;
+import android.graphics.Path;
+import android.graphics.Rect;
 import android.os.Handler;
 import android.os.Looper;
-import android.view.KeyEvent;
-import android.view.View;
-import android.view.inputmethod.InputConnection;
-import android.widget.Button;
-import android.widget.LinearLayout;
-import android.widget.Toast;
+import android.util.DisplayMetrics;
+import android.view.accessibility.AccessibilityEvent;
+import android.view.accessibility.AccessibilityNodeInfo;
 
-public class FireDropKeyboardService extends InputMethodService {
-    private boolean isFiring = false;
-    private Handler handler = new Handler(Looper.getMainLooper());
-    private int charIndex = 0;
-    private String[] firePool = {"A","B","C","D","E","F","G","H","I","J","K","L","M","N","O","P","Q","R","S","T","U","V","W","X","Y","Z","1","2","3","4","5","6","7","8","9","0"};
-
-    private boolean isAuthorized() {
-        SharedPreferences prefs = getSharedPreferences("FireDropPrefs", MODE_PRIVATE);
-        String plan = prefs.getString("plan", "NONE");
-        if (plan.equals("OWNER") || plan.equals("VIP")) return true;
-        if (plan.equals("DEMO")) return System.currentTimeMillis() < prefs.getLong("expiry", 0);
-        return false;
-    }
-
-    private Runnable fireRunnable = new Runnable() {
-        @Override
-        public void run() {
-            if (!isFiring || !isAuthorized()) {
-                isFiring = false;
-                return;
-            }
-            InputConnection ic = getCurrentInputConnection();
-            if (ic != null) {
-                String ch = firePool[charIndex % firePool.length];
-                charIndex++;
-                ic.commitText(ch, 1);
-                ic.sendKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER));
-                ic.sendKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER));
-            }
-            int delay = getSharedPreferences("FireDropPrefs", MODE_PRIVATE).getInt("speed", 10);
-            if (delay < 1) delay = 1;
-            handler.postDelayed(this, delay);
-        }
-    };
+public class FireDropAccessibilityService extends AccessibilityService {
+    public static FireDropAccessibilityService instance;
+    private static Handler handler = new Handler(Looper.getMainLooper());
 
     @Override
-    public View onCreateInputView() {
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Color.parseColor("#0D0718"));
-        root.setPadding(16, 20, 16, 20);
+    public void onServiceConnected() {
+        super.onServiceConnected();
+        instance = this;
+    }
 
-        LinearLayout topRow = new LinearLayout(this);
-        topRow.setOrientation(LinearLayout.HORIZONTAL);
+    @Override
+    public void onAccessibilityEvent(AccessibilityEvent event) {}
 
-        Button fireBtn = new Button(this);
-        fireBtn.setText("🔥 START AUTO-DROP 🔥");
-        fireBtn.setBackgroundColor(Color.parseColor("#FF0055"));
-        fireBtn.setTextColor(Color.WHITE);
-        fireBtn.setLayoutParams(new LinearLayout.LayoutParams(0, 140, 2f));
-        fireBtn.setOnClickListener(v -> {
-            if (!isAuthorized()) {
-                Toast.makeText(this, "🔒 Locked! Open FireDrop App & Enter Code.", Toast.LENGTH_SHORT).show();
-                return;
-            }
-            isFiring = !isFiring;
-            if (isFiring) {
-                fireBtn.setText("⏹ STOP FIRE");
-                fireBtn.setBackgroundColor(Color.parseColor("#22C55E"));
-                handler.post(fireRunnable);
-            } else {
-                fireBtn.setText("🔥 START AUTO-DROP 🔥");
-                fireBtn.setBackgroundColor(Color.parseColor("#FF0055"));
-            }
-        });
+    @Override
+    public void onInterrupt() {}
 
-        Button delBtn = new Button(this);
-        delBtn.setText("⌫ DEL");
-        delBtn.setBackgroundColor(Color.parseColor("#27272A"));
-        delBtn.setTextColor(Color.WHITE);
-        delBtn.setLayoutParams(new LinearLayout.LayoutParams(0, 140, 1f));
-        delBtn.setOnClickListener(v -> {
-            InputConnection ic = getCurrentInputConnection();
-            if (ic != null) ic.deleteSurroundingText(1, 0);
-        });
+    public static void triggerInstantSend(int delayMs) {
+        if (instance == null) return;
+        handler.postDelayed(() -> {
+            AccessibilityNodeInfo root = instance.getRootInActiveWindow();
+            if (root == null) return;
+            clickGreenSendButton(root);
+        }, Math.max(1, delayMs));
+    }
 
-        topRow.addView(fireBtn);
-        topRow.addView(delBtn);
-        root.addView(topRow);
-        return root;
+    private static void clickGreenSendButton(AccessibilityNodeInfo root) {
+        AccessibilityNodeInfo editNode = findEditText(root);
+        if (editNode != null) {
+            Rect r = new Rect();
+            editNode.getBoundsInScreen(r);
+            DisplayMetrics dm = instance.getResources().getDisplayMetrics();
+            int screenWidth = dm.widthPixels;
+            int tapX = Math.min(screenWidth - 45, r.right + (int)(screenWidth * 0.22));
+            int tapY = r.centerY();
+            tapScreen(tapX, tapY);
+            handler.postDelayed(() -> tapScreen(r.centerX(), r.centerY()), 25);
+        }
+    }
+
+    private static AccessibilityNodeInfo findEditText(AccessibilityNodeInfo node) {
+        if (node == null) return null;
+        if (node.isEditable() || (node.getClassName() != null && node.getClassName().toString().contains("EditText"))) {
+            return node;
+        }
+        for (int i = 0; i < node.getChildCount(); i++) {
+            AccessibilityNodeInfo res = findEditText(node.getChild(i));
+            if (res != null) return res;
+        }
+        return null;
+    }
+
+    private static void tapScreen(float x, float y) {
+        if (instance == null) return;
+        Path path = new Path();
+        path.moveTo(x, y);
+        GestureDescription.Builder builder = new GestureDescription.Builder();
+        builder.addStroke(new GestureDescription.StrokeDescription(path, 0, 1));
+        instance.dispatchGesture(builder.build(), null, null);
     }
 }
